@@ -3,7 +3,9 @@ package br.com.marcelnagm.totetiforca
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -43,14 +57,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.marcelnagm.totetiforca.data.WordBank
+import br.com.marcelnagm.totetiforca.data.HighScore
+import br.com.marcelnagm.totetiforca.data.HighScoreStore
 import java.text.Normalizer
 import java.util.Locale
 
@@ -64,6 +84,7 @@ private val White = Color.White
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(
@@ -107,14 +128,31 @@ private data class GameSession(
     val currentWord: String get() = words[currentIndex]
 }
 
+private val GameSession.scoredWordsCount: Int
+    get() = if (outcome == WordOutcome.PLAYING) currentIndex else currentIndex + 1
+
 @Composable
 private fun TotetiForcaApp() {
+    val context = LocalContext.current
     var page by remember { mutableStateOf(AppPage.SETUP) }
     var session by remember { mutableStateOf<GameSession?>(null) }
+    var highScores by remember { mutableStateOf(HighScoreStore.load(context)) }
+
+    fun finishGame(game: GameSession) {
+        val counted = game.scoredWordsCount
+        if (counted > 0) {
+            highScores = HighScoreStore.record(
+                context,
+                HighScore(game.playerName, game.wins, counted, System.currentTimeMillis())
+            )
+        }
+        session = game
+        page = AppPage.RESULTS
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = BoardRed) {
         when (page) {
-            AppPage.SETUP -> SetupScreen { name, words, filterDescription ->
+            AppPage.SETUP -> SetupScreen(highScores = highScores) { name, words, filterDescription ->
                 session = GameSession(name, words, filterDescription)
                 page = AppPage.GAME
             }
@@ -124,7 +162,7 @@ private fun TotetiForcaApp() {
                     onGuess = { letter -> session = game.guess(letter) },
                     onNext = {
                         if (game.currentIndex == game.words.lastIndex) {
-                            page = AppPage.RESULTS
+                            finishGame(game)
                         } else {
                             session = game.copy(
                                 currentIndex = game.currentIndex + 1,
@@ -134,11 +172,11 @@ private fun TotetiForcaApp() {
                             )
                         }
                     },
-                    onQuit = { page = AppPage.RESULTS }
+                    onQuit = { finishGame(game) }
                 )
             }
             AppPage.RESULTS -> session?.let { result ->
-                ResultsScreen(result) {
+                ResultsScreen(result, highScores) {
                     session = null
                     page = AppPage.SETUP
                 }
@@ -173,19 +211,34 @@ private fun normalizeWord(value: String): String = Normalizer
     .uppercase(Locale.ROOT)
 
 @Composable
-private fun SetupScreen(onStart: (String, List<String>, String) -> Unit) {
+private fun SetupScreen(highScores: List<HighScore>, onStart: (String, List<String>, String) -> Unit) {
     var playerName by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf(FilterMode.ANY) }
-    var selectedLetter by remember { mutableStateOf('A') }
+    var selectedLetters by remember { mutableStateOf(setOf('A')) }
     var wordCount by remember { mutableIntStateOf(10) }
 
-    val filteredWords = remember(filterMode, selectedLetter) {
+    val filteredWords = remember(filterMode, selectedLetters) {
         when (filterMode) {
             FilterMode.ANY -> WordBank.words
-            FilterMode.STARTS -> WordBank.words.filter { normalizeWord(it).startsWith(selectedLetter) }
-            FilterMode.ENDS -> WordBank.words.filter { normalizeWord(it).endsWith(selectedLetter) }
-            FilterMode.CONTAINS -> WordBank.words.filter { selectedLetter in normalizeWord(it) }
+            FilterMode.STARTS -> WordBank.words.filter { word ->
+                val normalized = normalizeWord(word)
+                selectedLetters.any { normalized.startsWith(it) }
+            }
+            FilterMode.ENDS -> WordBank.words.filter { word ->
+                val normalized = normalizeWord(word)
+                selectedLetters.any { normalized.endsWith(it) }
+            }
+            FilterMode.CONTAINS -> WordBank.words.filter { word ->
+                val normalized = normalizeWord(word)
+                selectedLetters.any { it in normalized }
+            }
         }
+    }
+    val selectedLetterLabel = selectedLetters.sorted().joinToString(", ")
+    val filterDescription = if (filterMode == FilterMode.ANY) {
+        "Alfabeto livre"
+    } else {
+        "${filterMode.description} ${selectedLetterLabel.ifBlank { "nenhuma letra" }}"
     }
     LaunchedEffect(filteredWords.size) {
         if (filteredWords.isNotEmpty() && wordCount > filteredWords.size) {
@@ -224,7 +277,7 @@ private fun SetupScreen(onStart: (String, List<String>, String) -> Unit) {
                 }
 
                 if (filterMode != FilterMode.ANY) {
-                    Text(filterMode.description + " a letra:", color = Ink, fontWeight = FontWeight.SemiBold)
+                    Text("${filterMode.description} (escolha uma ou mais letras):", color = Ink, fontWeight = FontWeight.SemiBold)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -232,11 +285,27 @@ private fun SetupScreen(onStart: (String, List<String>, String) -> Unit) {
                         ('A'..'Z').forEach { letter ->
                             LetterTile(
                                 letter = letter,
-                                selected = selectedLetter == letter,
+                                selected = letter in selectedLetters,
                                 enabled = true,
-                                onClick = { selectedLetter = letter },
+                                onClick = {
+                                    selectedLetters = if (letter in selectedLetters) selectedLetters - letter else selectedLetters + letter
+                                },
                                 compact = true
                             )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            "Selecionadas: ${selectedLetterLabel.ifBlank { "nenhuma" }}",
+                            color = if (selectedLetters.isEmpty()) BoardRed else Muted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selectedLetters.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { selectedLetters = emptySet() },
+                                contentPadding = ButtonDefaults.TextButtonContentPadding
+                            ) { Text("Limpar") }
                         }
                     }
                 }
@@ -271,8 +340,7 @@ private fun SetupScreen(onStart: (String, List<String>, String) -> Unit) {
                 Button(
                     onClick = {
                         val chosen = filteredWords.shuffled().take(wordCount)
-                        val rule = if (filterMode == FilterMode.ANY) "Alfabeto livre" else "${filterMode.description} $selectedLetter"
-                        onStart(playerName.trim(), chosen, rule)
+                        onStart(playerName.trim(), chosen, filterDescription)
                     },
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     enabled = playerName.isNotBlank() && filteredWords.isNotEmpty() && wordCount <= filteredWords.size,
@@ -283,6 +351,7 @@ private fun SetupScreen(onStart: (String, List<String>, String) -> Unit) {
                 }
             }
         }
+        HighScoreBoard(highScores)
         Text(
             "520 palavras • 20 para cada letra • sem internet",
             modifier = Modifier.fillMaxWidth(),
@@ -321,7 +390,7 @@ private fun GameScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    session.currentWord.forEach { char ->
+                    session.currentWord.forEachIndexed { index, char ->
                         if (char.isWhitespace()) {
                             Spacer(Modifier.width(10.dp))
                         } else if (char == '-') {
@@ -335,12 +404,20 @@ private fun GameScreen(
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 5.dp)) {
-                                    Text(
-                                        if (revealed) char.uppercaseChar().toString() else "_",
-                                        fontSize = 23.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (revealed) TileGreen else Ink
-                                    )
+                                    AnimatedContent(
+                                        targetState = revealed,
+                                        transitionSpec = {
+                                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.65f)) togetherWith fadeOut(tween(90))
+                                        },
+                                        label = "reveal-letter-$index"
+                                    ) { isRevealed ->
+                                        Text(
+                                            if (isRevealed) char.uppercaseChar().toString() else "_",
+                                            fontSize = 23.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isRevealed) TileGreen else Ink
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -375,20 +452,25 @@ private fun GameScreen(
             LetterKeyboard(session.guessedLetters, session.currentWord, onGuess)
         } else {
             val won = session.outcome == WordOutcome.WON
-            Card(
-                colors = CardDefaults.cardColors(containerColor = if (won) TileGreen.copy(alpha = 0.13f) else TileYellow.copy(alpha = 0.28f)),
-                shape = RoundedCornerShape(18.dp)
+            AnimatedVisibility(
+                visible = true,
+                enter = fadeIn(tween(240)) + slideInVertically { it / 4 } + scaleIn(initialScale = 0.94f)
             ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (won) "Muito bem, palavra descoberta!" else "Fim das tentativas!", color = if (won) TileGreen else Ink, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-                    if (!won) Text("A palavra era: ${session.currentWord.uppercase(Locale("pt", "BR"))}", color = Ink, fontWeight = FontWeight.SemiBold)
-                    Button(
-                        onClick = onNext,
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BoardRed)
-                    ) {
-                        Text(if (session.currentIndex == session.words.lastIndex) "VER MEU RESULTADO" else "PRÓXIMA PALAVRA", fontWeight = FontWeight.Bold)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = if (won) TileGreen.copy(alpha = 0.13f) else TileYellow.copy(alpha = 0.28f)),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (won) "Muito bem, palavra descoberta!" else "Fim das tentativas!", color = if (won) TileGreen else Ink, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        if (!won) Text("A palavra era: ${session.currentWord.uppercase(Locale("pt", "BR"))}", color = Ink, fontWeight = FontWeight.SemiBold)
+                        Button(
+                            onClick = onNext,
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = BoardRed)
+                        ) {
+                            Text(if (session.currentIndex == session.words.lastIndex) "VER MEU RESULTADO" else "PRÓXIMA PALAVRA", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -436,19 +518,27 @@ private fun LetterTile(
 ) {
     val base = if ((letter.code - 'A'.code) % 2 == 0) TileGreen else TileYellow
     val face = when {
+        compact && selected -> BoardRed
         !enabled && usedCorrectly == true -> TileGreen.copy(alpha = 0.35f)
         !enabled && usedCorrectly == false -> BoardRed.copy(alpha = 0.22f)
         selected -> base.copy(alpha = 0.5f)
         else -> base
     }
+    val animatedFace by animateColorAsState(face, animationSpec = tween(180), label = "tile-color-$letter")
+    val tileScale by animateFloatAsState(
+        targetValue = if (compact && selected) 1.08f else if (!enabled) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMediumLow),
+        label = "tile-scale-$letter"
+    )
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.then(if (compact) Modifier.size(38.dp) else Modifier.height(43.dp)),
+        modifier = modifier.then(if (compact) Modifier.size(38.dp) else Modifier.height(43.dp))
+            .graphicsLayer { scaleX = tileScale; scaleY = tileScale },
         shape = RoundedCornerShape(if (compact) 10.dp else 11.dp),
-        color = face,
+        color = animatedFace,
         shadowElevation = if (selected || !enabled) 0.dp else 2.dp,
-        contentColor = if (base == TileYellow) Ink else White
+        contentColor = if (compact && selected) White else if (base == TileYellow) Ink else White
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(letter.toString(), fontWeight = FontWeight.ExtraBold, fontSize = if (compact) 16.sp else 18.sp)
@@ -457,8 +547,8 @@ private fun LetterTile(
 }
 
 @Composable
-private fun ResultsScreen(session: GameSession, onNewGame: () -> Unit) {
-    val wordsCounted = if (session.outcome == WordOutcome.PLAYING) session.currentIndex else session.currentIndex + 1
+private fun ResultsScreen(session: GameSession, highScores: List<HighScore>, onNewGame: () -> Unit) {
+    val wordsCounted = session.scoredWordsCount
     val percentage = if (wordsCounted == 0) 0.0 else session.wins * 100.0 / wordsCounted
     val formatted = String.format(Locale("pt", "BR"), "%.1f", percentage)
     Column(
@@ -489,12 +579,53 @@ private fun ResultsScreen(session: GameSession, onNewGame: () -> Unit) {
                 Text("Boa brincadeira, ${session.playerName}!", color = Ink, textAlign = TextAlign.Center)
             }
         }
+        HighScoreBoard(highScores)
         Button(
             onClick = onNewGame,
             modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = BoardRed)
         ) { Text("NOVA PARTIDA", fontWeight = FontWeight.ExtraBold) }
+    }
+}
+
+@Composable
+private fun HighScoreBoard(scores: List<HighScore>) {
+    Card(colors = CardDefaults.cardColors(containerColor = White), shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("PLACAR • TOP 10", color = Ink, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
+            Text("Melhores porcentagens de palavras descobertas", color = Muted, fontSize = 13.sp)
+            if (scores.isEmpty()) {
+                Text("Ainda sem pontuações. Termine uma partida para entrar no placar!", color = Muted, fontSize = 14.sp)
+            } else {
+                scores.take(10).forEachIndexed { index, score ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(30.dp),
+                            color = if (index == 0) TileYellow else Cream,
+                            shape = CircleShape
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("${index + 1}", color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(score.playerName, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${score.wins} de ${score.totalWords} palavras", color = Muted, fontSize = 12.sp)
+                        }
+                        Text(
+                            String.format(Locale("pt", "BR"), "%.1f%%", score.percentage),
+                            color = BoardRed,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -517,7 +648,11 @@ private fun HeaderBanner(subtitle: String) {
     ) {
         Surface(color = White, shape = RoundedCornerShape(12.dp), modifier = Modifier.size(46.dp)) {
             Box(contentAlignment = Alignment.Center) {
-                Text("T", color = BoardRed, fontWeight = FontWeight.Black, fontSize = 29.sp)
+                Image(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = "Mascote Toteti Forca",
+                    modifier = Modifier.size(44.dp)
+                )
             }
         }
         Column {

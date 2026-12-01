@@ -3,7 +3,8 @@
         android:allowBackup="true"
         android:label="Toteti Forca"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.TotetiForca.Splash">
         <activity
             android:name=".MainActivity"
             android:exported="true"

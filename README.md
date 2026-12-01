@@ -6,11 +6,14 @@ Jogo de forca Android nativo, feito em Kotlin e Jetpack Compose — sem Expo. A 
 
 - Cadastro do nome do jogador antes de iniciar.
 - Rodadas configuráveis de 1 a 50 palavras.
-- Filtro opcional para palavras que começam com, terminam com ou contêm uma letra.
+- Filtro opcional para palavras que começam com, terminam com ou contêm uma ou mais letras selecionadas.
 - Banco local com 520 palavras: 20 palavras para cada letra de A a Z. Letras raras incluem empréstimos e termos de uso corrente.
 - Teclado visual de A a Z, com letras acertadas e erradas identificadas.
 - Acentos são tratados como a letra-base durante o palpite, mas preservados na apresentação da palavra.
 - Resumo final com vitórias, derrotas e porcentagem de palavras ganhas.
+- Placar local persistente com as dez melhores porcentagens; desempate por vitórias, quantidade de palavras e registro mais recente.
+- Animações de revelação das letras, peças do teclado e resultado da palavra.
+- Splash screen Android nativa e ícone original do mascote Toteti.
 - Paleta inspirada no brinquedo: base vermelha e peças verdes/amarelas.
 
 ## Abrir e compilar
